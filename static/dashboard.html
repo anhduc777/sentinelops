@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SentinelOps — Multi-agent Pipeline Guardian</title>
+<style>
+:root { --bg:#0b1020; --card:#131a33; --line:#232b4d; --fg:#e8ecff; --mut:#8b93b8; --ok:#39d98a; --warn:#ffb020; --crit:#ff5d5d; --acc:#6c8cff; }
+* { box-sizing:border-box; margin:0; }
+body { background:var(--bg); color:var(--fg); font:14px/1.5 'Segoe UI', sans-serif; padding:28px; }
+h1 { font-size:22px; } h1 span { color:var(--acc); }
+.sub { color:var(--mut); margin-bottom:20px; }
+.grid { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:20px; }
+.kpi { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; }
+.kpi b { font-size:24px; display:block; }
+.kpi small { color:var(--mut); }
+.sec { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+.sec h2 { font-size:15px; margin-bottom:10px; color:var(--acc); }
+table { width:100%; border-collapse:collapse; }
+td, th { padding:6px 8px; border-bottom:1px solid var(--line); text-align:left; font-size:13px; }
+th { color:var(--mut); font-weight:600; }
+.tag { padding:2px 8px; border-radius:99px; font-size:12px; }
+.tag.info { background:#1d2b4a; color:var(--ok); }
+.tag.warn { background:#3a2c12; color:var(--warn); }
+.tag.critical { background:#3a1414; color:var(--crit); }
+form { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+input { background:#0d1330; border:1px solid var(--line); color:var(--fg); border-radius:8px; padding:8px 10px; flex:1; min-width:180px; }
+button { background:var(--acc); border:0; color:#fff; border-radius:8px; padding:8px 16px; cursor:pointer; font-weight:600; }
+button:hover { filter:brightness(1.15); }
+.mut { color:var(--mut); font-size:12px; }
+</style>
+</head>
+<body>
+<h1>Sentinel<span>Ops</span> — Multi-agent Pipeline Guardian</h1>
+<div class="sub">Scout → Analyst (LLM) → Healer → Reporter · resilient orchestration with retries, rate-limits & circuit breakers</div>
+
+<div class="grid">
+  <div class="kpi"><b id="k-missions">0</b><small>active missions</small></div>
+  <div class="kpi"><b id="k-runs">0</b><small>pipeline runs</small></div>
+  <div class="kpi"><b id="k-rec" style="color:var(--ok)">0</b><small>auto-recovered</small></div>
+  <div class="kpi"><b id="k-esc" style="color:var(--crit)">0</b><small>escalated incidents</small></div>
+</div>
+
+<div class="sec">
+  <h2>New mission</h2>
+  <form onsubmit="addMission(event)">
+    <input id="f-name" placeholder="Mission name (e.g. Zindi status page)" required>
+    <input id="f-url" placeholder="Target URL to monitor" required>
+    <button type="submit">Deploy agents</button>
+  </form>
+</div>
+
+<div class="sec">
+  <h2>Incidents</h2>
+  <table id="incidents"><thead><tr><th>Severity</th><th>Summary</th><th>Remediation</th><th>When</th></tr></thead><tbody></tbody></table>
+</div>
+
+<div class="sec">
+  <h2>Agent traces (latest mission)</h2>
+  <table id="traces"><thead><tr><th>Agent</th><th>Action</th><th>OK</th><th>Latency</th><th>Detail</th></tr></thead><tbody></tbody></table>
+</div>
+
+<script>
+const esc = s => String(s ?? '').replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]));
+async function refresh() {
+  const [ms, st, inc] = await Promise.all([
+    fetch('/api/missions').then(r=>r.json()),
+    fetch('/api/stats').then(r=>r.json()),
+    fetch('/api/incidents').then(r=>r.json()),
+  ]);
+  document.getElementById('k-missions').textContent = ms.filter(m=>m.status==='active').length;
+  document.getElementById('k-runs').textContent = st.runs||0;
+  document.getElementById('k-rec').textContent = st.recovered||0;
+  document.getElementById('k-esc').textContent = st.escalated||0;
+  document.querySelector('#incidents tbody').innerHTML = inc.slice(0,10).map(i=>`
+    <tr><td><span class="tag ${esc(i.severity)}">${esc(i.severity)}</span></td>
+    <td>${esc(i.summary)}</td><td class="mut">${esc(i.remediation)}</td>
+    <td class="mut">${new Date(i.created_at*1000).toLocaleTimeString()}</td></tr>`).join('') || '<tr><td colspan=4 class="mut">no incidents — all green</td></tr>';
+  if (ms[0]) {
+    const tr = await fetch(`/api/missions/${ms[0].id}/traces`).then(r=>r.json());
+    document.querySelector('#traces tbody').innerHTML = tr.slice(0,12).map(t=>`
+      <tr><td><b>${esc(t.agent)}</b></td><td>${esc(t.action)}</td>
+      <td>${t.ok?'✅':'❌'}</td><td class="mut">${t.latency_ms}ms</td>
+      <td class="mut">${esc((t.payload||'').slice(0,90))}</td></tr>`).join('') || '<tr><td colspan=5 class="mut">no traces yet</td></tr>';
+  }
+}
+async function addMission(e) {
+  e.preventDefault();
+  await fetch('/api/missions', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({name: document.getElementById('f-name').value,
+                          target_url: document.getElementById('f-url').value})});
+  document.getElementById('f-name').value=''; document.getElementById('f-url').value='';
+  setTimeout(refresh, 4000);
+}
+refresh(); setInterval(refresh, 5000);
+</script>
+</body>
+</html>
